@@ -112,6 +112,14 @@ func parseReply(root, reply string) parsed {
 			for j < len(lines) && !reEndE.MatchString(lines[j]) {
 				j++
 			}
+			if j >= len(lines) {
+				// Without the end marker the reply may have been cut off between
+				// two SEARCH/REPLACE pairs, so apply none of them.
+				res.Errors = append(res.Errors, fmt.Sprintf("EDIT %s has no END EDIT marker (reply cut off?)",
+					strings.TrimSpace(reEdit.FindStringSubmatch(l)[1])))
+				i = j
+				continue
+			}
 			if err != nil {
 				res.Errors = append(res.Errors, err.Error())
 				i = j
@@ -123,11 +131,7 @@ func parseReply(root, reply string) parsed {
 				i = j
 				continue
 			}
-			end := j
-			if end > len(lines) {
-				end = len(lines)
-			}
-			updated, errs := applyEdits(cur, stripFence(lines[i+1:end]))
+			updated, errs := applyEdits(cur, stripFence(lines[i+1:j]))
 			for _, e := range errs {
 				res.Errors = append(res.Errors, fmt.Sprintf("EDIT %s: %s", p, e))
 			}

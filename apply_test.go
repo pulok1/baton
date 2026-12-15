@@ -332,7 +332,9 @@ func TestParseReplyErrors(t *testing.T) {
 		{"cut off file", "=== FILE: a.go ===\npackage a\n", "no END FILE"},
 		{"edit missing file", "=== EDIT: nope.go ===\n<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n=== END EDIT ===", "does not exist"},
 		{"edit no match", "=== EDIT: main.go ===\n<<<<<<< SEARCH\nzzz\n=======\nb\n>>>>>>> REPLACE\n=== END EDIT ===", "not found"},
-		{"edit cut off", "=== EDIT: main.go ===\n<<<<<<< SEARCH\na\n=======\nb\n", "malformed"},
+		{"edit cut off", "=== EDIT: main.go ===\n<<<<<<< SEARCH\na\n=======\nb\n", "no END EDIT"},
+		{"edit complete pair but no end marker", "=== EDIT: main.go ===\n<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n", "no END EDIT"},
+		{"malformed pair", "=== EDIT: main.go ===\n<<<<<<< SEARCH\na\n=======\nb\n=== END EDIT ===", "malformed"},
 		{"unsafe edit", "=== EDIT: ../main.go ===\n<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n=== END EDIT ===", "unsafe path"},
 	}
 	for _, c := range cases {
@@ -347,6 +349,27 @@ func TestParseReplyErrors(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseReplyCutOffEditPlansNothing(t *testing.T) {
+	root := newRoot(t, map[string]string{"main.go": "a\nb\n"})
+	reply := strings.Join([]string{
+		"=== EDIT: main.go ===",
+		"<<<<<<< SEARCH",
+		"a",
+		"=======",
+		"A",
+		">>>>>>> REPLACE",
+		"<<<<<<< SEARCH",
+		"b",
+	}, "\n")
+	res := parseReply(root, reply)
+	if len(res.Errors) != 1 || !strings.Contains(res.Errors[0], "EDIT main.go has no END EDIT marker") {
+		t.Fatalf("errors = %q", res.Errors)
+	}
+	if len(res.Changes) != 0 {
+		t.Errorf("cut-off EDIT planned changes: %+v", res.Changes)
 	}
 }
 
