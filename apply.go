@@ -261,6 +261,9 @@ func countLines(s string) int {
 type manifest struct {
 	Time  string          `json:"time"`
 	Files map[string]bool `json:"files"` // path -> existed before
+	// Modes holds the permission bits of files that existed before.
+	// Backups made by older versions have no modes; undo then uses 0644.
+	Modes map[string]os.FileMode `json:"modes,omitempty"`
 }
 
 // commit writes changes after backing up originals; returns backup dir.
@@ -270,10 +273,13 @@ func commit(root string, changes []change) (string, error) {
 	if err := os.MkdirAll(bdir, 0o755); err != nil {
 		return "", err
 	}
-	m := manifest{Time: stamp, Files: map[string]bool{}}
+	m := manifest{Time: stamp, Files: map[string]bool{}, Modes: map[string]os.FileMode{}}
 	for _, c := range changes {
 		m.Files[c.Path] = c.Existed
 		if c.Existed {
+			if st, err := os.Stat(filepath.Join(root, c.Path)); err == nil {
+				m.Modes[c.Path] = st.Mode().Perm()
+			}
 			dst := filepath.Join(bdir, "files", c.Path)
 			os.MkdirAll(filepath.Dir(dst), 0o755)
 			if err := os.WriteFile(dst, []byte(c.Old), 0o644); err != nil {
@@ -435,8 +441,19 @@ func cmdUndo(args []string) {
 			if err != nil {
 				die("missing backup for %s", p)
 			}
+			mode, ok := m.Modes[p]
+			if !ok {
+				mode = 0o644
+			}
 			os.MkdirAll(filepath.Dir(full), 0o755)
-			os.WriteFile(full, b, 0o644)
+			// WriteFile only applies mode when it creates the file, so set it
+			// explicitly for files that still exist.
+			if err := os.WriteFile(full, b, mode); err != nil {
+				die("restoring %s: %v (backup kept at %s)", p, err, last)
+			}
+			if err := os.Chmod(full, mode); err != nil {
+				die("restoring mode of %s: %v (backup kept at %s)", p, err, last)
+			}
 		} else {
 			os.Remove(full)
 		}

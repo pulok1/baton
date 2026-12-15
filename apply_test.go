@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -455,10 +456,7 @@ func TestCommitAndUndo(t *testing.T) {
 	}
 
 	// cmdUndo works on the current project; outside a git repo that is the cwd.
-	t.Chdir(root)
-	if projectRoot() != root && !samePath(projectRoot(), root) {
-		t.Skipf("project root resolves to %q (inside a git repo?)", projectRoot())
-	}
+	chdirProject(t, root)
 	cmdUndo(nil)
 
 	if got := readFile(t, root, "mod.go"); got != "old\n" {
@@ -481,5 +479,106 @@ func TestCountLines(t *testing.T) {
 		if got := countLines(in); got != want {
 			t.Errorf("countLines(%q) = %d, want %d", in, got, want)
 		}
+	}
+}
+
+// chdirProject makes root the current project for commands like cmdUndo.
+func chdirProject(t *testing.T, root string) {
+	t.Helper()
+	t.Chdir(root)
+	if !samePath(projectRoot(), root) {
+		t.Skipf("project root resolves to %q (inside a git repo?)", projectRoot())
+	}
+}
+
+func TestUndoRestoresFileModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no exec bits; Go only maps the read-only flag")
+	}
+	root := newRoot(t, map[string]string{"build.sh": "echo old\n", "deploy.sh": "echo deploy\n"})
+	if err := os.Chmod(filepath.Join(root, "build.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "deploy.sh"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	res := parseReply(root, "=== FILE: build.sh ===\necho new\n=== END FILE ===\n=== DELETE: deploy.sh ===\n")
+	if len(res.Errors) > 0 {
+		t.Fatalf("errors: %q", res.Errors)
+	}
+	if _, err := commit(root, res.Changes); err != nil {
+		t.Fatal(err)
+	}
+	// Something else changes the mode after apply; undo must put it back.
+	if err := os.Chmod(filepath.Join(root, "build.sh"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	chdirProject(t, root)
+	cmdUndo(nil)
+
+	for p, want := range map[string]os.FileMode{"build.sh": 0o755, "deploy.sh": 0o750} {
+		st, err := os.Stat(filepath.Join(root, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != want {
+			t.Errorf("%s mode = %o, want %o", p, got, want)
+		}
+	}
+	if got := readFile(t, root, "build.sh"); got != "echo old\n" {
+		t.Errorf("build.sh = %q", got)
+	}
+}
+
+func TestUndoOldManifestWithoutModes(t *testing.T) {
+	root := newRoot(t, map[string]string{
+		"a.txt":     "changed\n",
+		"added.txt": "new\n",
+		".baton/backups/20260101-000000.000/files/a.txt": "original\n",
+	})
+	// Manifest as written by versions before modes were stored.
+	manifestPath := filepath.Join(root, ".baton", "backups", "20260101-000000.000", "manifest.json")
+	old := `{"time":"20260101-000000.000","files":{"a.txt":true,"added.txt":false}}`
+	if err := os.WriteFile(manifestPath, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	chdirProject(t, root)
+	cmdUndo(nil)
+
+	if got := readFile(t, root, "a.txt"); got != "original\n" {
+		t.Errorf("a.txt = %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, "added.txt")); !os.IsNotExist(err) {
+		t.Error("added.txt survived undo")
+	}
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(filepath.Join(root, "a.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != 0o644 {
+			t.Errorf("a.txt mode = %o, want 644", got)
+		}
+	}
+}
+
+func TestCommitRecordsModes(t *testing.T) {
+	root := newRoot(t, map[string]string{"x.txt": "old\n"})
+	res := parseReply(root, "=== FILE: x.txt ===\nnew\n=== END FILE ===\n=== FILE: y.txt ===\ny\n=== END FILE ===\n")
+	bdir, err := commit(root, res.Changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m manifest
+	if err := readJSON(filepath.Join(bdir, "manifest.json"), &m); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Modes["x.txt"]; !ok {
+		t.Errorf("no mode stored for existing file x.txt: %+v", m.Modes)
+	}
+	if _, ok := m.Modes["y.txt"]; ok {
+		t.Errorf("mode stored for new file y.txt: %+v", m.Modes)
 	}
 }
