@@ -14,7 +14,7 @@ It is a single Go binary with no dependencies.
 ## Install
 
 ```bash
-go install github.com/pulokpaul/baton@latest
+go install github.com/pulok1/baton@latest
 # or from source
 go build -o baton . && sudo mv baton /usr/local/bin/
 ```
