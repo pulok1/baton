@@ -38,6 +38,10 @@ AUTO LOOP  (Ollama local, or free API keys: OpenRouter, Gemini, Groq)
   baton auto [--task ".."] [--provider ollama] [--model m] [--test "go test ./..."]
        [--max 5] [--yes]
 
+BACK TO CLAUDE CODE
+  baton back [--print]       write .baton/BACK.md: what was done since the
+       [--no-clip]           handoff, for Claude Code to review and continue
+
 TASKS
   baton task add "..." | baton task list | baton task done <n>
 `
@@ -75,6 +79,8 @@ func main() {
 		cmdUndo(args)
 	case "auto":
 		cmdAuto(args)
+	case "back":
+		cmdBack(args)
 	case "task", "tasks":
 		cmdTask(args)
 	case "version", "--version", "-v":

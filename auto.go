@@ -84,6 +84,7 @@ func cmdAuto(args []string) {
 	d := ensureBatonDir(root)
 	if !fileExists(filepath.Join(d, "HANDOFF.md")) {
 		md, st := buildHandoff(root, "")
+		keepFallbackStart(nil, st)
 		os.WriteFile(filepath.Join(d, "HANDOFF.md"), []byte(md), 0o644)
 		writeJSON(filepath.Join(d, "state.json"), st)
 	}

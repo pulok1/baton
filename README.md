@@ -103,6 +103,18 @@ BATON_API_BASE=http://localhost:1234/v1 baton auto --provider custom --model my-
 
 It asks before each apply unless you pass `--yes`, stops when the model says `DONE` and the test passes, and caps the run at `--max` steps (default 5).
 
+## Back to Claude Code
+
+When Claude Code works again, tell it what happened in the meantime:
+
+```bash
+baton back            # writes .baton/BACK.md and copies it to the clipboard
+```
+
+`BACK.md` lists what changed since the handoff: files changed by `baton apply` (undone applies are left out), the fallback AI's last notes, the last `baton run` result, commits and a diff stat since the handoff commit, uncommitted files, and the task queue. Paste it into Claude Code, or tell Claude to read `.baton/BACK.md`.
+
+Running `baton handoff` again keeps the original start point as long as the Claude Code session has had no new activity, so nothing done during the fallback drops out of `BACK.md`.
+
 ## Task queue
 
 ```bash

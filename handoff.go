@@ -14,6 +14,32 @@ type State struct {
 	TouchedFiles []string `json:"touched_files"`
 	Pending      []string `json:"pending"`
 	Generated    string   `json:"generated"`
+	// Git position at handoff time, so `baton back` can show what changed.
+	GitHead string `json:"git_head,omitempty"`
+	Branch  string `json:"branch,omitempty"`
+	// Since is when the current fallback period started. It differs from
+	// Generated when the handoff was rebuilt without Claude working in between.
+	Since          string `json:"since,omitempty"`
+	SessionUpdated string `json:"session_updated,omitempty"`
+}
+
+// keepFallbackStart carries the start of the fallback period over from the
+// previous state when the handoff is rebuilt for the same Claude session and
+// that session has had no activity since. Otherwise a new period starts.
+func keepFallbackStart(prev, cur *State) {
+	cur.Since = cur.Generated
+	if prev == nil || prev.SessionID == "" || prev.SessionID != cur.SessionID ||
+		prev.SessionUpdated != cur.SessionUpdated {
+		return
+	}
+	if prev.Since != "" {
+		cur.Since = prev.Since
+	} else if prev.Generated != "" {
+		cur.Since = prev.Generated
+	}
+	if prev.GitHead != "" {
+		cur.GitHead, cur.Branch = prev.GitHead, prev.Branch
+	}
 }
 
 func relTo(root, p string) string {
@@ -41,6 +67,7 @@ func buildHandoff(root, sessionPath string) (string, *State) {
 		b.WriteString("_No Claude Code session found for this project; handoff is built from git and tasks only._\n\n")
 	} else {
 		st.SessionID = s.ID
+		st.SessionUpdated = s.Updated.Format(time.RFC3339Nano)
 		fmt.Fprintf(&b, "Source: Claude Code session `%s` (last active %s)\n\n", s.ID, s.Updated.Format("2006-01-02 15:04"))
 		if s.Summary != "" {
 			fmt.Fprintf(&b, "**Session summary:** %s\n\n", s.Summary)
@@ -111,8 +138,10 @@ func buildHandoff(root, sessionPath string) (string, *State) {
 	}
 
 	if isGitRepo(root) {
+		st.GitHead = git(root, "rev-parse", "HEAD")
+		st.Branch = git(root, "rev-parse", "--abbrev-ref", "HEAD")
 		b.WriteString("## Git state\n\n")
-		fmt.Fprintf(&b, "Branch: `%s`\n\n", git(root, "rev-parse", "--abbrev-ref", "HEAD"))
+		fmt.Fprintf(&b, "Branch: `%s`\n\n", st.Branch)
 		if status := git(root, "status", "--short"); status != "" {
 			b.WriteString("Uncommitted changes:\n```\n" + truncate(status, 3000) + "\n```\n\n")
 		} else {
@@ -154,7 +183,14 @@ func cmdHandoff(args []string) {
 	if err := os.WriteFile(out, []byte(md), 0o644); err != nil {
 		die("%v", err)
 	}
-	_ = writeJSON(filepath.Join(d, "state.json"), st)
+	statePath := filepath.Join(d, "state.json")
+	var prev State
+	if readJSON(statePath, &prev) == nil {
+		keepFallbackStart(&prev, st)
+	} else {
+		keepFallbackStart(nil, st)
+	}
+	_ = writeJSON(statePath, st)
 	if *print {
 		fmt.Println(md)
 	}
